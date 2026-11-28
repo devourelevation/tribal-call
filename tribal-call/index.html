@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#120c0a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Tribal Call">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bowlby+One&display=swap" rel="stylesheet">
+<link rel="preload" as="image" href="drum.webp">
+<title>Tribal Call</title>
+<style>
+/* Tribal Call (mobile) — single-file client. Live alerts via Supabase Realtime; history via Supabase RPC. */
+:root{--bg:#120c0a;--panel:#1f1511;--line:#3d271c;--ink:#f8e9d2;--dim:#c4a98d;--red:#d9480f;--red2:#f97316;--ok:#2fb36d;--amber:#f5b041}
+*{box-sizing:border-box;margin:0}
+html,body{min-height:100%}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  -webkit-tap-highlight-color:transparent;overflow-x:hidden;overscroll-behavior:none}
+main{max-width:480px;margin:0 auto;padding:20px 18px 40px}
+section{display:flex;flex-direction:column;gap:20px}
+h1{font:400 28px/1.05 "Bowlby One",Impact,system-ui,sans-serif;letter-spacing:.01em}
+h2{font-size:17px;font-weight:700}
+.dim{color:var(--dim);font-size:14px}
+.hidden{display:none!important}
+label{display:block;font-size:14px;color:var(--dim);margin-bottom:6px}
+input{width:100%;font:inherit;font-size:17px;padding:13px 14px;border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--ink)}
+input:focus,button:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
+button,a.btn{font:inherit;font-weight:700;border-radius:14px;min-height:50px;padding:0 18px;cursor:pointer;color:var(--ink);background:var(--panel);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;text-decoration:none}
+.btn-red{background:var(--red);border-color:var(--red)}
+.btn-ok{background:var(--ok);border-color:var(--ok);color:#06210f}
+.btn-ghost{background:transparent}
+.row{display:flex;gap:10px;flex-wrap:wrap}.row>*{flex:1 1 130px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:16px}
+.warn{border-color:var(--amber)}
+.code{font:700 20px/1.2 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.04em;word-break:break-all}
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.status{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--dim)}
+.dot{width:10px;height:10px;border-radius:50%;background:#777}.dot.on{background:var(--ok);box-shadow:0 0 0 4px #2fb36d33}
+.sos-wrap{display:grid;place-items:center;gap:14px;padding:6px 0}
+.sos{position:relative;width:min(76vw,300px);aspect-ratio:1;border-radius:50%;border:0;padding:0;background:none;
+  touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;transition:transform .15s}
+.sos img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;-webkit-user-drag:none;transition:opacity .25s,transform .35s cubic-bezier(.3,1.5,.5,1)}
+.sos .conch{filter:drop-shadow(0 0 22px #f9731655) drop-shadow(0 14px 24px #000a)}
+.sos .drum{opacity:0;transform:scale(.6) rotate(-8deg);filter:drop-shadow(0 12px 20px #000a)}
+.sos.pressing{transform:scale(.96)}.sos.pressing .conch{filter:drop-shadow(0 0 34px #f97316cc) drop-shadow(0 14px 24px #000a)}
+.sos svg{position:absolute;inset:-12px;width:calc(100% + 24px);height:calc(100% + 24px);transform:rotate(-90deg);pointer-events:none}
+.sos circle{fill:none;stroke:var(--ink);stroke-width:5;stroke-linecap:round;stroke-dasharray:1 1;stroke-dashoffset:1}
+.sos:not(.pressing) circle{opacity:0}
+/* Drumming state: alert has gone out */
+.sos.drumming .conch{opacity:0;transform:scale(.5) rotate(25deg)}
+.sos.drumming .drum{opacity:1;transform:none;animation:beat .5s ease-in-out infinite .35s}
+.sos::before,.sos::after{content:"";position:absolute;left:12%;right:12%;bottom:8%;height:24%;border-radius:50%;border:3px solid var(--red2);opacity:0;pointer-events:none}
+.sos.drumming::before{animation:boom 1s ease-out infinite .35s}.sos.drumming::after{animation:boom 1s ease-out infinite .85s}
+@keyframes beat{0%,100%{transform:translateY(0) rotate(0)}18%{transform:translateY(7px) rotate(-2.5deg) scale(1.02,.97)}40%{transform:translateY(-3px) rotate(1deg)}}
+@keyframes boom{0%{opacity:.9;transform:scale(.6)}100%{opacity:0;transform:scale(1.5)}}
+.hint{font-weight:700;color:var(--dim);font-size:15px;text-align:center}
+.brand{display:block;width:min(62vw,240px);margin:0 auto 4px}
+.ov-drum{width:110px;align-self:center;animation:beat .5s ease-in-out infinite}
+.overlay.safe .ov-drum{display:none}
+@media (prefers-reduced-motion:reduce){.sos.drumming .drum,.ov-drum,.sos::before,.sos::after{animation:none!important}}
+.members{display:flex;flex-wrap:wrap;gap:8px}
+.chip{background:#2c221e;border:1px solid var(--line);border-radius:99px;padding:6px 12px;font-size:14px}
+.chip.me{border-color:var(--amber)}
+.feed{display:flex;flex-direction:column;gap:10px}
+.item{display:grid!important;grid-template-columns:1fr auto;gap:4px 10px;align-items:center;text-align:left;font-weight:400!important;min-height:0!important;padding:14px 16px!important;width:100%}
+.tag{font-size:12px;font-weight:700;padding:3px 9px;border-radius:99px;white-space:nowrap}
+.tag.active{background:#e5262b33;color:var(--red2)}.tag.resolved{background:#2fb36d26;color:#6fe0a0}
+.sent{border-color:var(--red);background:#2a1513}
+.overlay{position:fixed;inset:0;z-index:10;background:#7a2306;display:flex;flex-direction:column;gap:14px;overflow:auto;
+  padding:calc(env(safe-area-inset-top) + 20px) 18px calc(env(safe-area-inset-bottom) + 20px)}
+.overlay.flash{animation:flash 1s steps(2) infinite}
+@keyframes flash{50%{background:#c2410c}}
+@media (prefers-reduced-motion:reduce){.overlay.flash{animation:none}}
+.overlay.safe{background:#14532d}
+.who{font:400 clamp(30px,9vw,42px)/1.05 "Bowlby One",Impact,system-ui,sans-serif}
+.overlay .card{background:#00000033;border-color:#ffffff33}
+.map{width:100%;height:220px;border:0;border-radius:14px;background:#0003}
+.toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 20px);transform:translateX(-50%);background:#000c;padding:10px 16px;border-radius:99px;font-size:14px;z-index:20}
+</style>
+</head>
+<body>
+<main>
+
+  <!-- Not configured yet (for Mark) -->
+  <section id="config" class="hidden">
+    <h1>Almost ready</h1>
+    <div class="card warn">
+      <p>Add your Supabase project URL and anon key near the bottom of <strong>index.html</strong> (look for <code>SUPABASE_URL</code>). The README has the steps.</p>
+    </div>
+  </section>
+
+  <!-- Opened on a computer -->
+  <section id="desktop" class="hidden">
+    <img class="brand" src="crest.webp" alt="Tribal Call">
+    <h1>Tribal Call is for phones</h1>
+    <p class="dim">Open this page on your phone, then add it to your Home Screen.</p>
+    <div class="card"><p class="code" id="pageUrl"></p></div>
+    <button id="desktopAnyway" class="btn-ghost">Continue on this computer (testing only)</button>
+  </section>
+
+  <!-- Setup -->
+  <section id="setup" class="hidden">
+    <div>
+      <img class="brand" src="crest.webp" alt="Tribal Call">
+      <p class="dim" style="margin-top:6px;text-align:center">Press and hold the conch in an emergency. Everyone in your family group gets an alarm with your location.</p>
+    </div>
+    <form id="setupForm" style="display:flex;flex-direction:column;gap:14px">
+      <div><label for="name">Your name</label><input id="name" autocomplete="given-name" required maxlength="40" placeholder="e.g. Mia"></div>
+      <div>
+        <label for="family">Family code</label>
+        <input id="family" required minlength="8" maxlength="40" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="Paste the code from your family">
+        <p class="dim" style="margin-top:6px">First person in your family? Make a new code, then share it with everyone else.</p>
+      </div>
+      <button type="button" id="newCode">Make a new family code</button>
+      <button class="btn-red" type="submit">Join and turn on alerts</button>
+    </form>
+    <p class="dim">This app doesn't replace emergency services. In danger, call <strong>000</strong>.</p>
+  </section>
+
+  <!-- Home -->
+  <section id="home" class="hidden">
+    <div class="top">
+      <div><h1 id="hello">Hi</h1><div class="status"><span id="dot" class="dot"></span><span id="conn">Connecting…</span></div></div>
+      <button id="settingsBtn" style="min-height:44px">Settings</button>
+    </div>
+
+    <div id="installBar" class="card warn hidden">
+      <h2 style="margin-bottom:6px">Install the app</h2>
+      <p id="installText" class="dim" style="margin-bottom:10px"></p>
+      <button id="installBtn" class="btn-red hidden" style="width:100%">Install</button>
+    </div>
+
+    <div id="enableBar" class="card hidden">
+      <p style="margin-bottom:10px">Tap to allow the alarm sound, notifications and location on this phone.</p>
+      <button id="enableBtn" class="btn-red" style="width:100%">Turn on alerts</button>
+    </div>
+
+    <div class="sos-wrap">
+      <button id="sos" class="sos" aria-label="Press and hold the conch for 2 seconds to send an emergency alert">
+        <img class="conch" src="conch.webp" alt="" draggable="false">
+        <img class="drum" src="drum.webp" alt="" draggable="false">
+        <svg viewBox="0 0 100 100" aria-hidden="true"><circle id="ring" cx="50" cy="50" r="48" pathLength="1"/></svg>
+      </button>
+      <p id="sosHint" class="hint">Hold the conch for 2 seconds</p>
+    </div>
+
+    <div id="mySent" class="card sent hidden">
+      <h2>Alert sent</h2>
+      <p class="dim" id="mySentInfo" style="margin:4px 0 12px">Sharing your location with your family.</p>
+      <div class="row">
+        <button id="imOk" class="btn-ok">I'm OK now</button>
+        <a class="btn" href="tel:000">Call 000</a>
+      </div>
+    </div>
+
+    <div>
+      <h2 style="margin-bottom:8px">Family online now</h2>
+      <div id="members" class="members"><span class="dim">Just you</span></div>
+    </div>
+
+    <div>
+      <h2 style="margin-bottom:8px">Recent alerts</h2>
+      <div id="feed" class="feed"><p class="dim">No alerts. That's a good thing.</p></div>
+    </div>
+
+    <a class="btn" href="tel:000" style="border-color:var(--red)">Call 000 (emergency)</a>
+  </section>
+
+  <!-- Settings -->
+  <section id="settings" class="hidden">
+    <div class="top"><h1>Settings</h1><button id="settingsDone" style="min-height:44px">Done</button></div>
+    <div class="card">
+      <h2 style="margin-bottom:6px">Your family code</h2>
+      <p class="code" id="codeShow"></p>
+      <p class="dim" style="margin:8px 0 12px">Send this to each family member. Anyone with the code can see your family's alerts, so keep it private.</p>
+      <button id="shareCode" class="btn-red" style="width:100%">Share code</button>
+    </div>
+    <button id="leave">Change name or family</button>
+  </section>
+</main>
+
+<!-- Incoming alert -->
+<div id="overlay" class="overlay hidden" role="alertdialog" aria-labelledby="ovWho">
+  <img class="ov-drum" src="drum.webp" alt="">
+  <p id="ovHead" style="font-weight:700;opacity:.85">EMERGENCY ALERT</p>
+  <p id="ovWho" class="who"></p>
+  <p id="ovMeta"></p>
+  <iframe id="ovMap" class="map hidden" title="Location map" loading="lazy"></iframe>
+  <div class="row">
+    <a id="ovGmaps" class="btn" target="_blank" rel="noopener">Google Maps</a>
+    <a id="ovAmaps" class="btn" target="_blank" rel="noopener">Apple Maps</a>
+  </div>
+  <div class="card" id="ovAcks"></div>
+  <div class="row">
+    <button id="ovAck" style="background:#fff;color:#7d0d10;border-color:#fff">I'm on my way</button>
+    <button id="ovSilence">Silence alarm</button>
+  </div>
+  <div class="row">
+    <button id="ovSafe" class="btn-ok">Mark as safe</button>
+    <a class="btn" href="tel:000">Call 000</a>
+  </div>
+  <button id="ovClose" class="btn-ghost" style="border-color:#ffffff55">Close</button>
+</div>
+<div id="toast" class="toast hidden" role="status"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script>
+{
+// ======== YOUR SUPABASE DETAILS (Project Settings > API) ========
+const SUPABASE_URL = 'https://tpurdkvlwntwtofwuijw.supabase.co';
+const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRwdXJka3Zsd250d3RvZnd1aWp3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU4Njg1MTQsImV4cCI6MjExMTQ0NDUxNH0.eGHJvzoNvQ5TNi6FvI3KztXNhwhaPF6YpAy55UPgpdE';
+// =================================================================
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const store = { get(k){ try { return localStorage.getItem(k) } catch { return null } }, set(k,v){ try { localStorage.setItem(k,v) } catch {} } };
+const toast = msg => { $('toast').textContent = msg; $('toast').classList.remove('hidden'); clearTimeout(toast.t); toast.t = setTimeout(() => $('toast').classList.add('hidden'), 2500); };
+
+const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const configured = !SUPABASE_URL.includes('YOUR-') && !SUPABASE_ANON_KEY.includes('YOUR-');
+
+let sb = null, ch = null;
+let me = { name: store.get('sos.name') || '', family: store.get('sos.family') || '', id: store.get('sos.device') || crypto.randomUUID() };
+store.set('sos.device', me.id);
+let alerts = [], myAlertId = store.get('sos.myAlert') || null, watchId = null, lastLocSent = 0;
+let audioCtx = null, siren = null, openAlertId = null, swReg = null, installEvt = null;
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(r => swReg = r).catch(()=>{});
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; renderInstall(); });
+
+// ---------- screens ----------
+function screen(id){ ['config','desktop','setup','home','settings'].forEach(s => $(s).classList.toggle('hidden', s !== id)); }
+function show(){
+  if (!configured) return screen('config');
+  if (!isMobile && !store.get('sos.desktopOk')){ $('pageUrl').textContent = location.href.split('#')[0]; return screen('desktop'); }
+  if (!(me.name && me.family)){ $('name').value = me.name; $('family').value = me.family; return screen('setup'); }
+  screen('home');
+  $('hello').textContent = 'Hi ' + me.name;
+  $('enableBar').classList.toggle('hidden', alertsEnabled());
+  renderInstall();
+  connect();
+}
+$('desktopAnyway').onclick = () => { store.set('sos.desktopOk','1'); show(); };
+
+function renderInstall(){
+  const need = isMobile && !standalone;
+  $('installBar').classList.toggle('hidden', !need);
+  if (!need) return;
+  if (isIOS) $('installText').textContent = 'On iPhone, alerts only work once installed. Tap the Share button in Safari, then "Add to Home Screen", then open Tribal Call from your Home Screen.';
+  else if (installEvt) $('installText').textContent = 'Install Tribal Call so it opens like a normal app and can show alerts.';
+  else $('installText').textContent = 'Tap the ⋮ menu in Chrome, then "Install app" or "Add to Home screen".';
+  $('installBtn').classList.toggle('hidden', !installEvt);
+}
+$('installBtn').onclick = async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice; installEvt = null; renderInstall(); };
+
+// ---------- setup ----------
+const WORDS = ['KOALA','WOMBAT','EMU','GECKO','DINGO','QUOKKA','WATTLE','BANKSIA','CORAL','RIVER','COMET','MAPLE','OTTER','FALCON','PEBBLE','THUNDER','LAGOON','SUMMIT','EMBER','CANYON'];
+$('newCode').onclick = () => {
+  const r = crypto.getRandomValues(new Uint32Array(3));
+  $('family').value = `${WORDS[r[0]%WORDS.length]}-${WORDS[r[1]%WORDS.length]}-${String(r[2]%1000000).padStart(6,'0')}`;
+  toast('New code made. Share it from Settings after joining.');
+};
+$('setupForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  me.name = $('name').value.trim();
+  me.family = $('family').value.trim().toUpperCase().replace(/\s+/g,'');
+  if (me.family.length < 8) return toast('Family code must be at least 8 characters');
+  store.set('sos.name', me.name); store.set('sos.family', me.family);
+  await enableAlerts();
+  show();
+});
+
+// ---------- settings ----------
+$('settingsBtn').onclick = () => { $('codeShow').textContent = me.family; screen('settings'); };
+$('settingsDone').onclick = () => show();
+$('shareCode').onclick = async () => {
+  const text = `Join our Tribal Call group.\n1. Open ${location.href.split('#')[0]}\n2. Add it to your Home Screen\n3. Enter this family code: ${me.family}`;
+  try { if (navigator.share) { await navigator.share({ title: 'Tribal Call', text }); return; } } catch (e) { if (e.name === 'AbortError') return; }
+  try { await navigator.clipboard.writeText(text); toast('Copied. Paste it into a message.'); } catch { toast('Code: ' + me.family); }
+};
+$('leave').onclick = () => { disconnect(); me.name = ''; store.set('sos.name',''); show(); };
+
+// ---------- alerts permission ----------
+const alertsEnabled = () => !!audioCtx && (!('Notification' in window) || Notification.permission !== 'default');
+$('enableBtn').onclick = async () => { await enableAlerts(); $('enableBar').classList.toggle('hidden', alertsEnabled()); };
+async function enableAlerts(){
+  try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); await audioCtx.resume(); } catch {}
+  try { if ('Notification' in window && Notification.permission === 'default') await Notification.requestPermission(); } catch {}
+  try { navigator.geolocation.getCurrentPosition(()=>{}, ()=>{}, { timeout: 8000 }); } catch {}
+}
+
+// ---------- Supabase ----------
+function connect(){
+  if (ch) return;
+  sb = sb || window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: false } });
+  ch = sb.channel('sos-' + me.family, { config: { broadcast: { self: false }, presence: { key: me.id } } });
+  ch.on('broadcast', { event: 'alert' }, ({ payload }) => { upsert(payload); if (payload.device !== me.id) incoming(payload); })
+    .on('broadcast', { event: 'update' }, ({ payload }) => onUpdate(payload))
+    .on('presence', { event: 'sync' }, () => renderMembers(Object.values(ch.presenceState()).flat().map(p => p.name)))
+    .subscribe(async status => {
+      if (status === 'SUBSCRIBED'){ setConn(true); await ch.track({ name: me.name }); loadRecent(); }
+      else if (['CHANNEL_ERROR','TIMED_OUT','CLOSED'].includes(status)) setConn(false);
+    });
+}
+function disconnect(){ if (ch && sb) sb.removeChannel(ch); ch = null; }
+function setConn(on){ $('dot').classList.toggle('on', on); $('conn').textContent = on ? 'Connected' : 'Reconnecting…'; }
+async function rpc(fn, args){
+  const { data, error } = await sb.rpc(fn, args);
+  if (error) throw error;
+  return data;
+}
+async function loadRecent(){
+  try {
+    const list = await rpc('recent_alerts', { p_family: me.family });
+    const before = new Set(alerts.map(a => a.id));
+    alerts = list; renderFeed(); syncMine();
+    // Show an alert that arrived while this phone was asleep
+    const missed = list.find(a => a.status === 'active' && !before.has(a.id) && a.id !== myAlertId && Date.now() - Date.parse(a.created_at) < 3600e3);
+    if (missed && !openAlertId) incoming(missed);
+  } catch (e) { console.warn(e); }
+}
+// Catch up whenever the app comes back to the screen
+document.addEventListener('visibilitychange', () => { if (!document.hidden && ch) loadRecent(); });
+
+function upsert(a){ const i = alerts.findIndex(x => x.id === a.id); i >= 0 ? alerts[i] = a : alerts.unshift(a); renderFeed(); }
+function onUpdate(a){ upsert(a); if (openAlertId === a.id) fillOverlay(a); if (a.status === 'resolved' && openAlertId === a.id) stopSiren(); syncMine(); }
+function broadcast(event, payload){ ch?.send({ type: 'broadcast', event, payload }); }
+
+function renderMembers(names){
+  const list = [...new Set(names)];
+  $('members').innerHTML = list.length ? list.map(n => `<span class="chip${n===me.name?' me':''}">${esc(n)}${n===me.name?' (you)':''}</span>`).join('') : '<span class="dim">Just you</span>';
+}
+function ago(t){ const ms = typeof t === 'string' ? Date.parse(t) : t, s = Math.round((Date.now()-ms)/1000);
+  return s<60?'just now':s<3600?Math.round(s/60)+' min ago':new Date(ms).toLocaleString('en-AU',{weekday:'short',hour:'numeric',minute:'2-digit'}); }
+function renderFeed(){
+  const list = alerts.slice().sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at)).slice(0,10);
+  $('feed').innerHTML = list.length ? list.map(a => `
+    <button class="card item" data-id="${esc(a.id)}">
+      <span><strong>${esc(a.from_name)}</strong><br><span class="dim">${esc(ago(a.created_at))}${a.acc!=null?' · ±'+esc(a.acc)+' m':' · no location'}</span></span>
+      <span class="tag ${a.status==='active'?'active':'resolved'}">${a.status==='active'?'Active':'Safe'}</span>
+    </button>`).join('') : '<p class="dim">No alerts. That\'s a good thing.</p>';
+}
+$('feed').addEventListener('click', e => { const b = e.target.closest('[data-id]'); if (!b) return; const a = alerts.find(x=>x.id===b.dataset.id); if (a) openOverlay(a, false); });
+
+// ---------- hold-to-send ----------
+const HOLD = 2000; let holdStart = 0, holdRaf = 0; const ring = $('ring');
+function holdTick(){
+  const p = Math.min(1, (performance.now()-holdStart)/HOLD);
+  ring.style.strokeDashoffset = 1 - p;
+  if (p >= 1){ endHold(); sendSOS(); return; }
+  holdRaf = requestAnimationFrame(holdTick);
+}
+function startHold(e){ e.preventDefault(); if (holdStart) return; holdStart = performance.now(); $('sos').classList.add('pressing'); $('sosHint').textContent = 'Keep holding…'; navigator.vibrate?.(30); holdRaf = requestAnimationFrame(holdTick); }
+function endHold(){ cancelAnimationFrame(holdRaf); holdStart = 0; ring.style.strokeDashoffset = 1; $('sos').classList.remove('pressing'); $('sosHint').textContent = $('sos').classList.contains('drumming') ? 'The call has gone out' : 'Hold the conch for 2 seconds'; }
+$('sos').addEventListener('pointerdown', startHold);
+['pointerup','pointerleave','pointercancel'].forEach(ev => $('sos').addEventListener(ev, () => { if (holdStart) endHold(); }));
+$('sos').addEventListener('contextmenu', e => e.preventDefault());
+
+const getPos = () => new Promise(ok => {
+  if (!navigator.geolocation) return ok(null);
+  navigator.geolocation.getCurrentPosition(p => ok(p.coords), () => ok(null), { enableHighAccuracy: true, timeout: 8000, maximumAge: 30000 });
+});
+async function battery(){ try { const b = await navigator.getBattery(); return Math.round(b.level*100); } catch { return null; } }
+
+function setDrumming(on){
+  $('sos').classList.toggle('drumming', on);
+  $('sosHint').textContent = on ? 'The call has gone out' : 'Hold the conch for 2 seconds';
+}
+// Three short log-drum hits when the call goes out (kept brief so it isn't a giveaway)
+function drumroll(){
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume();
+    [0, .5, 1].forEach(t => {
+      const at = audioCtx.currentTime + t, o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.type = 'sine'; o.frequency.setValueAtTime(140, at); o.frequency.exponentialRampToValueAtTime(55, at + .25);
+      g.gain.setValueAtTime(.9, at); g.gain.exponentialRampToValueAtTime(.001, at + .35);
+      o.connect(g); g.connect(audioCtx.destination); o.start(at); o.stop(at + .4);
+    });
+  } catch {}
+}
+async function sendSOS(){
+  navigator.vibrate?.([200,100,200,100,200]);
+  setDrumming(true); drumroll();
+  $('mySent').classList.remove('hidden'); $('mySentInfo').textContent = 'Sending…';
+  const [c, bat] = await Promise.all([getPos(), battery()]);
+  try {
+    const a = await rpc('raise_alert', { p_family: me.family, p_name: me.name,
+      p_lat: c?.latitude ?? null, p_lng: c?.longitude ?? null, p_acc: c ? Math.round(c.accuracy) : null, p_battery: bat });
+    a.device = me.id;
+    myAlertId = a.id; store.set('sos.myAlert', a.id);
+    upsert(a); broadcast('alert', a);
+    $('mySentInfo').textContent = c ? `Location shared (±${Math.round(c.accuracy)} m). Keep this screen open to keep it updating.` : 'Sent, but your location was unavailable. Check location permission in Settings.';
+    startTracking();
+  } catch (e) {
+    console.warn(e);
+    setDrumming(false);
+    $('mySentInfo').textContent = 'Could not send. Check your internet, then call 000 or phone a family member.';
+  }
+}
+function startTracking(){
+  if (!navigator.geolocation || watchId != null || !myAlertId) return;
+  watchId = navigator.geolocation.watchPosition(async p => {
+    if (Date.now() - lastLocSent < 15000) return;
+    lastLocSent = Date.now();
+    try { const a = await rpc('update_alert', { p_family: me.family, p_id: myAlertId, p_action: 'loc', p_lat: p.coords.latitude, p_lng: p.coords.longitude, p_acc: Math.round(p.coords.accuracy) });
+      if (a?.id){ upsert(a); broadcast('update', a); } } catch {}
+  }, ()=>{}, { enableHighAccuracy: true });
+}
+function stopTracking(){ if (watchId != null) navigator.geolocation.clearWatch(watchId); watchId = null; }
+function syncMine(){
+  const a = alerts.find(x => x.id === myAlertId);
+  const active = a && a.status === 'active';
+  $('mySent').classList.toggle('hidden', !active);
+  if (!!active !== $('sos').classList.contains('drumming') && (a || !myAlertId)) setDrumming(!!active);
+  if (active){ startTracking(); if (a.acks?.length) $('mySentInfo').textContent = `${a.acks.join(', ')} ${a.acks.length>1?'are':'is'} on the way.`; }
+  else if (a || !myAlertId) { stopTracking(); myAlertId = null; store.set('sos.myAlert',''); }
+}
+async function act(id, action){
+  try { const a = await rpc('update_alert', { p_family: me.family, p_id: id, p_action: action, p_name: me.name });
+    if (a?.id){ onUpdate(a); broadcast('update', a); } } catch { toast('Could not update. Check your internet.'); }
+}
+$('imOk').onclick = () => act(myAlertId, 'ok');
+
+// ---------- receiving ----------
+function incoming(a){
+  openOverlay(a, true);
+  startSiren();
+  navigator.vibrate?.([600,300,600,300,600,300,600]);
+  if (document.hidden && 'Notification' in window && Notification.permission === 'granted'){
+    const opts = { body: `${a.from_name} needs help. Tap to see their location.`, tag: a.id, requireInteraction: true, renotify: true, vibrate: [600,300,600], icon: 'icon-192.png', data: { id: a.id } };
+    try { swReg ? swReg.showNotification('Tribal Call: ' + a.from_name + ' needs help', opts) : new Notification('Tribal Call: ' + a.from_name + ' needs help', opts); } catch {}
+  }
+}
+function openOverlay(a, flash){ openAlertId = a.id; $('overlay').classList.remove('hidden'); $('overlay').classList.toggle('flash', flash && a.status === 'active'); fillOverlay(a); }
+function fillOverlay(a){
+  const active = a.status === 'active';
+  $('overlay').classList.toggle('safe', !active);
+  if (!active) $('overlay').classList.remove('flash');
+  $('ovWho').textContent = active ? `${a.from_name} needs help` : `${a.from_name} is safe`;
+  const bits = ['Sent ' + ago(a.created_at)];
+  if (a.acc != null) bits.push('accuracy ±' + a.acc + ' m');
+  if (a.updated_at && a.lat != null) bits.push('updated ' + ago(a.updated_at));
+  if (a.battery != null) bits.push('battery ' + a.battery + '%');
+  $('ovMeta').textContent = bits.join(' · ');
+  const has = a.lat != null && a.lng != null;
+  ['ovMap','ovGmaps','ovAmaps'].forEach(id => $(id).classList.toggle('hidden', !has));
+  if (has){
+    const lat = +a.lat, lng = +a.lng, d = 0.004;
+    const src = `https://www.openstreetmap.org/export/embed.html?bbox=${lng-d},${lat-d},${lng+d},${lat+d}&layer=mapnik&marker=${lat},${lng}`;
+    if ($('ovMap').src !== src) $('ovMap').src = src;
+    $('ovGmaps').href = `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
+    $('ovAmaps').href = `https://maps.apple.com/?ll=${lat},${lng}&q=${encodeURIComponent(a.from_name)}`;
+  }
+  $('ovAcks').textContent = !active ? `Marked safe${a.resolved_by ? ' by ' + a.resolved_by : ''}.`
+    : a.acks?.length ? `On the way: ${a.acks.join(', ')}` : 'No one has responded yet.';
+  $('ovAck').classList.toggle('hidden', !active);
+  $('ovSafe').classList.toggle('hidden', !active);
+  $('ovSilence').classList.toggle('hidden', !active);
+  $('ovHead').textContent = active ? 'EMERGENCY ALERT' : 'ALL CLEAR';
+}
+$('ovAck').onclick = () => { stopSiren(); act(openAlertId, 'ack'); };
+$('ovSafe').onclick = () => act(openAlertId, 'ok');
+$('ovSilence').onclick = stopSiren;
+$('ovClose').onclick = () => { stopSiren(); $('overlay').classList.add('hidden'); $('overlay').classList.remove('flash'); openAlertId = null; };
+
+function startSiren(){
+  if (!audioCtx || siren) return;
+  try {
+    audioCtx.resume();
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain(), lfo = audioCtx.createOscillator(), lg = audioCtx.createGain();
+    o.type = 'square'; o.frequency.value = 800; lfo.frequency.value = 1.6; lg.gain.value = 350; g.gain.value = 0.25;
+    lfo.connect(lg); lg.connect(o.frequency); o.connect(g); g.connect(audioCtx.destination);
+    o.start(); lfo.start(); siren = { o, lfo };
+  } catch {}
+}
+function stopSiren(){ if (!siren) return; try { siren.o.stop(); siren.lfo.stop(); } catch {} siren = null; $('overlay').classList.remove('flash'); }
+
+navigator.serviceWorker?.addEventListener('message', e => {
+  if (e.data?.type === 'open'){ const a = alerts.find(x => x.id === e.data.id); if (a) openOverlay(a, a.status==='active'); }
+});
+
+if (configured && !window.supabase) { screen('config'); document.querySelector('#config .card p').textContent = 'Could not load the connection library. Check your internet and reopen the app.'; }
+else show();
+}
+</script>
+</body>
+</html>
