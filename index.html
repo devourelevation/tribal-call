@@ -72,7 +72,8 @@ button,a.btn{font:inherit;font-weight:700;border-radius:14px;min-height:50px;pad
 .brand{display:block;width:min(62vw,240px);margin:0 auto 4px}
 .ov-drum{width:130px;flex:none;align-self:center}
 .overlay.safe .ov-drum{display:none}
-@media (prefers-reduced-motion:reduce){.drummer img,.sos::before,.sos::after{animation:none!important}}
+/* The drummer is the "your call went out" signal, so it keeps playing even with Reduce Motion on; only the shockwave rings stop */
+@media (prefers-reduced-motion:reduce){.sos::before,.sos::after{animation:none!important}}
 .members{display:flex;flex-wrap:wrap;gap:8px}
 .chip{background:#2c221e;border:1px solid var(--line);border-radius:99px;padding:6px 12px;font-size:14px}
 .chip.me{border-color:var(--amber)}
@@ -191,6 +192,12 @@ button,a.btn{font:inherit;font-weight:700;border-radius:14px;min-height:50px;pad
       <button id="shareCode" class="btn-red" style="width:100%">Share code</button>
     </div>
     <button id="leave">Change name or family</button>
+    <div class="card">
+      <h2 style="margin-bottom:6px">Alerts when the app is closed</h2>
+      <p id="pushStatus" class="dim" style="margin-bottom:12px">Checking…</p>
+      <button id="pushBtn" class="btn-red hidden" style="width:100%">Turn on background alerts</button>
+    </div>
+    <p class="dim" style="text-align:center">Tribal Call version 1.5</p>
   </section>
 </main>
 
@@ -224,6 +231,7 @@ button,a.btn{font:inherit;font-weight:700;border-radius:14px;min-height:50px;pad
 // ======== YOUR SUPABASE DETAILS (Project Settings > API) ========
 const SUPABASE_URL = 'https://tpurdkvlwntwtofwuijw.supabase.co';
 const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRwdXJka3Zsd250d3RvZnd1aWp3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU4Njg1MTQsImV4cCI6MjExMTQ0NDUxNH0.eGHJvzoNvQ5TNi6FvI3KztXNhwhaPF6YpAy55UPgpdE';
+const VAPID_PUBLIC_KEY = 'BDD3wS-IFi_sGJkEOeZ7oR1J6AfKEezLchvVafE2mquzuLFX5XayS5MZLVDSu7QjoGZ9VPBRX_-Bex9ArMGSf34'; // push notifications (public half; the private half lives only in Supabase)
 // =================================================================
 
 const $ = id => document.getElementById(id);
@@ -288,7 +296,7 @@ $('setupForm').addEventListener('submit', async e => {
 });
 
 // ---------- settings ----------
-$('settingsBtn').onclick = () => { $('codeShow').textContent = me.family; screen('settings'); };
+$('settingsBtn').onclick = () => { $('codeShow').textContent = me.family; screen('settings'); renderPush(); };
 $('settingsDone').onclick = () => show();
 $('shareCode').onclick = async () => {
   const text = `Join our Tribal Call group.\n1. Open ${location.href.split('#')[0]}\n2. Add it to your Home Screen\n3. Enter this family code: ${me.family}`;
@@ -304,11 +312,51 @@ async function enableAlerts(){
   try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); await audioCtx.resume(); } catch {}
   try { if ('Notification' in window && Notification.permission === 'default') await Notification.requestPermission(); } catch {}
   try { navigator.geolocation.getCurrentPosition(()=>{}, ()=>{}, { timeout: 8000 }); } catch {}
+  if (me.family) subscribePush();
+}
+
+// ---------- background alerts (Web Push) ----------
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const b64ToBytes = b => { const s = atob((b + '='.repeat((4 - b.length % 4) % 4)).replace(/-/g,'+').replace(/_/g,'/')); return Uint8Array.from(s, c => c.charCodeAt(0)); };
+let pushOn = false;
+async function subscribePush(){
+  if (!pushSupported() || Notification.permission !== 'granted' || !sb && !configured) return false;
+  try {
+    sb = sb || window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: false } });
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(VAPID_PUBLIC_KEY) });
+    const j = sub.toJSON();
+    await rpc('save_subscription', { p_family: me.family, p_device: me.id, p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth });
+    pushOn = true;
+  } catch (e) { console.warn('push subscribe failed', e); pushOn = false; }
+  renderPush();
+  return pushOn;
+}
+function renderPush(){
+  if (!$('pushStatus')) return;
+  let msg, btn = false;
+  if (!pushSupported()) msg = isIOS && !standalone ? 'Add Tribal Call to your Home Screen first (Share → Add to Home Screen), then open it from there.' : 'This browser can\'t receive alerts while closed.';
+  else if (Notification.permission === 'denied') msg = 'Notifications are blocked. Turn them on in your phone\'s Settings → Notifications → Tribal Call.';
+  else if (pushOn) msg = 'On. This phone will get a notification even when the app is closed.';
+  else { msg = 'Off. Turn this on so alerts reach you when the app is closed.'; btn = true; }
+  $('pushStatus').textContent = msg;
+  $('pushBtn').classList.toggle('hidden', !btn);
+}
+$('pushBtn').onclick = async () => {
+  try { if (Notification.permission === 'default') await Notification.requestPermission(); } catch {}
+  const ok = await subscribePush();
+  toast(ok ? 'Background alerts are on' : 'Could not turn on background alerts');
+};
+function pushFamily(alertId, kind){
+  sb?.functions.invoke('send-push', { body: { family: me.family, alert_id: alertId, device: me.id, kind } })
+    .then(({ error }) => { if (error) console.warn('send-push', error); }).catch(()=>{});
 }
 
 // ---------- Supabase ----------
 function connect(){
   if (ch) return;
+  if (pushSupported() && Notification.permission === 'granted') setTimeout(subscribePush, 500);
   sb = sb || window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: false } });
   ch = sb.channel('sos-' + me.family, { config: { broadcast: { self: false }, presence: { key: me.id } } });
   ch.on('broadcast', { event: 'alert' }, ({ payload }) => { upsert(payload); if (payload.device !== me.id) incoming(payload); })
@@ -405,7 +453,7 @@ async function sendSOS(){
       p_lat: c?.latitude ?? null, p_lng: c?.longitude ?? null, p_acc: c ? Math.round(c.accuracy) : null, p_battery: bat });
     a.device = me.id;
     myAlertId = a.id; store.set('sos.myAlert', a.id);
-    upsert(a); broadcast('alert', a);
+    upsert(a); broadcast('alert', a); pushFamily(a.id, 'alert');
     $('mySentInfo').textContent = c ? `Location shared (±${Math.round(c.accuracy)} m). Keep this screen open to keep it updating.` : 'Sent, but your location was unavailable. Check location permission in Settings.';
     startTracking();
   } catch (e) {
@@ -434,7 +482,7 @@ function syncMine(){
 }
 async function act(id, action){
   try { const a = await rpc('update_alert', { p_family: me.family, p_id: id, p_action: action, p_name: me.name });
-    if (a?.id){ onUpdate(a); broadcast('update', a); } } catch { toast('Could not update. Check your internet.'); }
+    if (a?.id){ onUpdate(a); broadcast('update', a); if (action === 'ok') pushFamily(a.id, 'safe'); } } catch { toast('Could not update. Check your internet.'); }
 }
 $('imOk').onclick = () => act(myAlertId, 'ok');
 

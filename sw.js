@@ -1,5 +1,5 @@
 // Tribal Call service worker: installable offline shell + notification taps.
-const CACHE = 'tribal-call-v3';
+const CACHE = 'tribal-call-v5';
 const SHELL = ['./', './index.html', './manifest.json', './conch.webp', './pose-1.webp', './pose-2.webp', './pose-3.webp', './pose-4.webp', './crest.webp', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
@@ -18,12 +18,16 @@ self.addEventListener('fetch', e => {
   }).catch(() => caches.match(e.request).then(m => m || caches.match('./index.html'))));
 });
 
-// Ready for the next step: a Supabase Edge Function sending Web Push wakes phones with the app closed.
+// Background alerts: Supabase "send-push" function wakes the phone even when the app is closed.
 self.addEventListener('push', e => {
   let d = {}; try { d = e.data.json(); } catch {}
-  e.waitUntil(self.registration.showNotification('Tribal Call: ' + (d.from || 'Family') + ' needs help', {
-    body: (d.from || 'Someone') + ' needs help. Tap to see their location.',
-    tag: d.id, requireInteraction: true, renotify: true, vibrate: [600, 300, 600], icon: 'icon-192.png', data: { id: d.id }
+  const safe = d.kind === 'safe';
+  const title = safe ? `Tribal Call: ${d.from || 'Family'} is safe` : `Tribal Call: ${d.from || 'Family'} needs help`;
+  const body = safe ? `Marked safe${d.by ? ' by ' + d.by : ''}.` : 'Tap to see their location and respond.';
+  e.waitUntil(self.registration.showNotification(title, {
+    body, tag: d.id, renotify: true, requireInteraction: !safe,
+    vibrate: safe ? [200] : [600, 300, 600, 300, 600], icon: 'icon-192.png', badge: 'icon-192.png',
+    data: { id: d.id }
   }));
 });
 
