@@ -1,5 +1,5 @@
 // Tribal Call service worker: installable offline shell + notification taps.
-const CACHE = 'tribal-call-v8';
+const CACHE = 'tribal-call-v9';
 const SHELL = ['./', './index.html', './manifest.json', './conch.webp', './pose-1.webp', './pose-2.webp', './pose-3.webp', './pose-4.webp', './crest.webp', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', e => {

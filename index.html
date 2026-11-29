@@ -127,6 +127,8 @@ button,a.btn{font:inherit;font-weight:700;border-radius:14px;min-height:50px;pad
     </div>
     <form id="setupForm" style="display:flex;flex-direction:column;gap:14px">
       <div><label for="name">Your name</label><input id="name" autocomplete="given-name" required maxlength="40" placeholder="e.g. Mia"></div>
+      <div><label for="phone">Your mobile number <span style="font-weight:400">(for SMS alerts)</span></label><input id="phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="e.g. 0412 345 678">
+        <p class="dim" style="margin-top:6px">If someone in your family calls for help, you'll also get a text. Only the app's server can see your number.</p></div>
       <div>
         <label for="family">Family code</label>
         <input id="family" required minlength="8" maxlength="40" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="Paste the code from your family">
@@ -149,6 +151,16 @@ button,a.btn{font:inherit;font-weight:700;border-radius:14px;min-height:50px;pad
       <h2 style="margin-bottom:6px">Install the app</h2>
       <p id="installText" class="dim" style="margin-bottom:10px"></p>
       <button id="installBtn" class="btn-red hidden" style="width:100%">Install</button>
+    </div>
+
+    <div id="phoneBar" class="card warn hidden">
+      <h2 style="margin-bottom:4px">Get SMS alerts too</h2>
+      <p class="dim" style="margin-bottom:10px">Add your mobile so a text reaches you even if a notification doesn't.</p>
+      <form id="phoneBarForm" class="row" style="align-items:stretch">
+        <input id="phoneBarInput" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="0412 345 678" aria-label="Your mobile number" style="flex:2 1 160px">
+        <button class="btn-red" type="submit" style="flex:1 1 90px">Save</button>
+      </form>
+      <button id="phoneBarSkip" class="btn-ghost" style="width:100%;margin-top:8px;min-height:44px">Not now</button>
     </div>
 
     <div id="enableBar" class="card hidden">
@@ -177,7 +189,7 @@ button,a.btn{font:inherit;font-weight:700;border-radius:14px;min-height:50px;pad
 
     <div>
       <h2 style="margin-bottom:4px">Your family</h2>
-      <p class="dim" style="margin-bottom:10px">Everyone marked <strong>Alerts on</strong> or <strong>App open</strong> gets your call, even with their phone locked.</p>
+      <p class="dim" style="margin-bottom:10px">Everyone marked <strong>Alerts on</strong>, <strong>App open</strong> or <strong>SMS</strong> gets your call, even with their phone locked.</p>
       <div id="members" class="fam"><span class="dim">Loading…</span></div>
     </div>
 
@@ -198,13 +210,21 @@ button,a.btn{font:inherit;font-weight:700;border-radius:14px;min-height:50px;pad
       <p class="dim" style="margin:8px 0 12px">Send this to each family member. Anyone with the code can see your family's alerts, so keep it private.</p>
       <button id="shareCode" class="btn-red" style="width:100%">Share code</button>
     </div>
+    <div class="card">
+      <h2 style="margin-bottom:6px">Your mobile for SMS alerts</h2>
+      <form id="phoneSetForm" class="row" style="align-items:stretch">
+        <input id="phoneSet" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="0412 345 678" aria-label="Your mobile number" style="flex:2 1 160px">
+        <button class="btn-red" type="submit" style="flex:1 1 90px">Save</button>
+      </form>
+      <p class="dim" style="margin-top:8px">Tip: save the Tribal Call text number as a contact and turn on Emergency Bypass (Contacts → Edit → Text Tone) so its texts sound even on silent.</p>
+    </div>
     <button id="leave">Change name or family</button>
     <div class="card">
       <h2 style="margin-bottom:6px">Alerts when the app is closed</h2>
       <p id="pushStatus" class="dim" style="margin-bottom:12px">Checking…</p>
       <button id="pushBtn" class="btn-red hidden" style="width:100%">Turn on background alerts</button>
     </div>
-    <p class="dim" style="text-align:center">Tribal Call version 1.8</p>
+    <p class="dim" style="text-align:center">Tribal Call version 1.9</p>
   </section>
 </main>
 
@@ -253,7 +273,7 @@ const standalone = matchMedia('(display-mode: standalone)').matches || navigator
 const configured = !SUPABASE_URL.includes('YOUR-') && !SUPABASE_ANON_KEY.includes('YOUR-');
 
 let sb = null, ch = null;
-let me = { name: store.get('sos.name') || '', family: store.get('sos.family') || '', id: store.get('sos.device') || crypto.randomUUID() };
+let me = { name: store.get('sos.name') || '', family: store.get('sos.family') || '', phone: store.get('sos.phone') || '', id: store.get('sos.device') || crypto.randomUUID() };
 store.set('sos.device', me.id);
 let alerts = [], myAlertId = store.get('sos.myAlert') || null, watchId = null, lastLocSent = 0;
 let audioCtx = null, siren = null, openAlertId = null, swReg = null, installEvt = null;
@@ -270,6 +290,7 @@ function show(){
   screen('home');
   $('hello').textContent = 'Hi ' + me.name;
   $('enableBar').classList.toggle('hidden', alertsEnabled());
+  renderPhoneBar();
   renderInstall();
   connect();
 }
@@ -298,13 +319,43 @@ $('setupForm').addEventListener('submit', async e => {
   me.name = $('name').value.trim();
   me.family = $('family').value.trim().toUpperCase().replace(/\s+/g,'');
   if (me.family.length < 8) return toast('Family code must be at least 8 characters');
+  const ph = normPhone($('phone').value);
+  if (ph === false) return toast('Check your mobile number, e.g. 0412 345 678');
+  me.phone = ph || ''; store.set('sos.phone', me.phone);
   store.set('sos.name', me.name); store.set('sos.family', me.family);
   await enableAlerts();
   show();
 });
 
 // ---------- settings ----------
-$('settingsBtn').onclick = () => { $('codeShow').textContent = me.family; screen('settings'); renderPush(); };
+$('settingsBtn').onclick = () => { $('codeShow').textContent = me.family; $('phoneSet').value = prettyPhone(me.phone); screen('settings'); renderPush(); };
+
+// ---------- mobile number (SMS backup) ----------
+// Returns '+614xxxxxxxx' style, '' for empty, or false if it doesn't look like a mobile.
+function normPhone(v){
+  let p = String(v || '').replace(/[^0-9+]/g, '');
+  if (!p) return '';
+  if (/^04\d{8}$/.test(p)) p = '+61' + p.slice(1);
+  else if (/^614\d{8}$/.test(p)) p = '+' + p;
+  return /^\+[1-9]\d{7,14}$/.test(p) ? p : false;
+}
+const prettyPhone = p => /^\+614\d{8}$/.test(p || '') ? '0' + p.slice(3, 6) + ' ' + p.slice(6, 9) + ' ' + p.slice(9) : (p || '');
+async function saveMember(){
+  if (!sb || !me.family || !me.name) return;
+  try { await rpc('save_member', { p_family: me.family, p_device: me.id, p_name: me.name, p_phone: me.phone || null }); loadMembers(); }
+  catch (e) { console.warn('save_member', e); }   // database update not run yet
+}
+async function setPhone(v){
+  const ph = normPhone(v);
+  if (ph === false || ph === '') { toast('Check your mobile number, e.g. 0412 345 678'); return false; }
+  me.phone = ph; store.set('sos.phone', ph); store.set('sos.phoneSkip', '');
+  await saveMember(); renderPhoneBar(); toast('Saved. You\'ll get a text if someone calls for help.');
+  return true;
+}
+function renderPhoneBar(){ $('phoneBar').classList.toggle('hidden', !!me.phone || store.get('sos.phoneSkip') === '1'); }
+$('phoneBarForm').addEventListener('submit', e => { e.preventDefault(); setPhone($('phoneBarInput').value); });
+$('phoneBarSkip').onclick = () => { store.set('sos.phoneSkip', '1'); renderPhoneBar(); };
+$('phoneSetForm').addEventListener('submit', async e => { e.preventDefault(); if (await setPhone($('phoneSet').value)) $('phoneSet').value = prettyPhone(me.phone); });
 $('settingsDone').onclick = () => show();
 $('shareCode').onclick = async () => {
   const text = `Join our Tribal Call group.\n1. Open ${location.href.split('#')[0]}\n2. Add it to your Home Screen\n3. Enter this family code: ${me.family}`;
@@ -364,9 +415,13 @@ async function pushFamily(alertId, kind){
   try {
     const { data, error } = await sb.functions.invoke('send-push', { body: { family: me.family, alert_id: alertId, device: me.id, kind } });
     if (error) throw error;
-    if (info) info.textContent = !data.total
-      ? 'No other family phones have background alerts on yet. Only phones with the app open were alerted.'
-      : `Notified ${data.sent} of ${data.total} family phone${data.total > 1 ? 's' : ''}.` + (data.sent < data.total ? ' Some phones could not be reached.' : '');
+    if (info) {
+      const push = !data.total ? 'No family phones have notifications on.'
+        : `Notified ${data.sent} of ${data.total} phone${data.total > 1 ? 's' : ''}.` + (data.sent < data.total ? ' Some could not be reached.' : '');
+      const sms = !data.smsConfigured || !data.smsTotal ? ''
+        : ` Texted ${data.sms} of ${data.smsTotal}.` + (data.sms < data.smsTotal && !data.alreadySent ? ' Some texts failed.' : '');
+      info.textContent = push + sms;
+    }
   } catch (e) {
     console.warn('send-push', e);
     if (info) info.textContent = 'Could not wake closed phones. Phones with the app open were still alerted. Call them too.';
@@ -387,7 +442,7 @@ function connect(){
     .on('presence', { event: 'sync' }, () => { liveDevices = new Map(Object.entries(ch.presenceState()).map(([dev, ps]) => [dev, ps[0]?.name])); renderMembers(); })
     .subscribe(async status => {
       if (mine !== ch) return;               // an old channel we already replaced
-      if (status === 'SUBSCRIBED'){ setConn(true); try { await ch.track({ name: me.name }); } catch {} loadRecent(); loadMembers(); }
+      if (status === 'SUBSCRIBED'){ setConn(true); try { await ch.track({ name: me.name }); } catch {} loadRecent(); saveMember(); }
       else if (['CHANNEL_ERROR','TIMED_OUT','CLOSED'].includes(status)){
         setConn(false);
         clearTimeout(retryTimer);
@@ -443,16 +498,18 @@ async function loadMembers(){
 }
 function renderMembers(){
   const people = new Map();   // device -> {name, live, push}
-  for (const m of pushMembers) people.set(m.device, { name: m.name, live: false, push: true });
+  for (const m of pushMembers) people.set(m.device, { name: m.name, live: false, push: m.has_push ?? true, sms: !!m.has_phone });
   for (const [dev, name] of liveDevices) { const p = people.get(dev) || { name, push: false }; p.live = true; p.name = name || p.name; people.set(dev, p); }
   if (!people.has(me.id)) people.set(me.id, { name: me.name, live: connUp, push: pushOn });
   else { const p = people.get(me.id); p.push = p.push || pushOn; }
+  people.get(me.id).sms = people.get(me.id).sms || !!me.phone;
   const rows = [...people.entries()].sort(([a],[b]) => (a === me.id ? -1 : b === me.id ? 1 : 0));
   $('members').innerHTML = rows.map(([dev, p]) => {
     const you = dev === me.id;
-    const st = p.push ? (p.live && !you ? ['live','App open'] : ['push','Alerts on'])
-             : p.live ? (membersLoaded ? ['off','Off when closed'] : ['live','App open'])
-             : ['off','Alerts off'];
+    let st = p.push ? (p.live && !you ? ['live','App open'] : ['push','Alerts on'])
+           : p.live ? (membersLoaded && !p.sms ? ['off','Off when closed'] : ['live','App open'])
+           : p.sms ? ['push','SMS only'] : ['off','Alerts off'];
+    if (p.sms && st[1] !== 'SMS only') st = [st[0], st[1] + ' + SMS'];
     return `<div class="fam-row"><strong>${esc(p.name || 'Family member')}${you ? ' (you)' : ''}</strong><span class="st ${st[0]}">${esc(st[1])}</span></div>`;
   }).join('') + (rows.length < 2 ? '<p class="dim">No one else has joined yet. Share your family code from Settings.</p>' : '');
 }
