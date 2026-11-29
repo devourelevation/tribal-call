@@ -162,7 +162,8 @@ button,a.btn{font:inherit;font-weight:700;border-radius:14px;min-height:50px;pad
 
     <div id="mySent" class="card sent hidden">
       <h2>Alert sent</h2>
-      <p class="dim" id="mySentInfo" style="margin:4px 0 12px">Sharing your location with your family.</p>
+      <p class="dim" id="mySentInfo" style="margin:4px 0 4px">Sharing your location with your family.</p>
+      <p id="pushInfo" style="margin:0 0 12px;font-size:14px;font-weight:600"></p>
       <div class="row">
         <button id="imOk" class="btn-ok">I'm OK now</button>
         <a class="btn" href="tel:000">Call 000</a>
@@ -197,7 +198,7 @@ button,a.btn{font:inherit;font-weight:700;border-radius:14px;min-height:50px;pad
       <p id="pushStatus" class="dim" style="margin-bottom:12px">Checking…</p>
       <button id="pushBtn" class="btn-red hidden" style="width:100%">Turn on background alerts</button>
     </div>
-    <p class="dim" style="text-align:center">Tribal Call version 1.5</p>
+    <p class="dim" style="text-align:center">Tribal Call version 1.6</p>
   </section>
 </main>
 
@@ -206,6 +207,7 @@ button,a.btn{font:inherit;font-weight:700;border-radius:14px;min-height:50px;pad
   <div class="ov-drum drummer drumming-anim" aria-hidden="true"><img src="pose-1.webp" alt="" draggable="false"><img src="pose-2.webp" alt="" draggable="false"><img src="pose-3.webp" alt="" draggable="false"><img src="pose-4.webp" alt="" draggable="false"></div>
   <p id="ovHead" style="font-weight:700;opacity:.85">EMERGENCY ALERT</p>
   <p id="ovWho" class="who"></p>
+  <button id="tapHint" class="hidden" style="background:#fff;color:#7a2306;border-color:#fff;font-size:18px">Tap to sound the alarm</button>
   <p id="ovMeta"></p>
   <iframe id="ovMap" class="map hidden" title="Location map" loading="lazy"></iframe>
   <div class="row">
@@ -348,27 +350,52 @@ $('pushBtn').onclick = async () => {
   const ok = await subscribePush();
   toast(ok ? 'Background alerts are on' : 'Could not turn on background alerts');
 };
-function pushFamily(alertId, kind){
-  sb?.functions.invoke('send-push', { body: { family: me.family, alert_id: alertId, device: me.id, kind } })
-    .then(({ error }) => { if (error) console.warn('send-push', error); }).catch(()=>{});
+async function pushFamily(alertId, kind){
+  const info = kind === 'alert' ? $('pushInfo') : null;
+  if (info) info.textContent = 'Waking family phones…';
+  try {
+    const { data, error } = await sb.functions.invoke('send-push', { body: { family: me.family, alert_id: alertId, device: me.id, kind } });
+    if (error) throw error;
+    if (info) info.textContent = !data.total
+      ? 'No other family phones have background alerts on yet. Only phones with the app open were alerted.'
+      : `Notified ${data.sent} of ${data.total} family phone${data.total > 1 ? 's' : ''}.` + (data.sent < data.total ? ' Some phones could not be reached.' : '');
+  } catch (e) {
+    console.warn('send-push', e);
+    if (info) info.textContent = 'Could not wake closed phones. Phones with the app open were still alerted. Call them too.';
+  }
 }
 
 // ---------- Supabase ----------
+// iPhone kills the live connection whenever the app leaves the screen, so we rebuild it
+// on every return, retry after errors, and keep a watchdog running while the app is open.
+let connUp = false, hiddenAt = 0, retryTimer = null;
 function connect(){
   if (ch) return;
   if (pushSupported() && Notification.permission === 'granted') setTimeout(subscribePush, 500);
   sb = sb || window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: false } });
-  ch = sb.channel('sos-' + me.family, { config: { broadcast: { self: false }, presence: { key: me.id } } });
+  const mine = ch = sb.channel('sos-' + me.family, { config: { broadcast: { self: false }, presence: { key: me.id } } });
   ch.on('broadcast', { event: 'alert' }, ({ payload }) => { upsert(payload); if (payload.device !== me.id) incoming(payload); })
     .on('broadcast', { event: 'update' }, ({ payload }) => onUpdate(payload))
     .on('presence', { event: 'sync' }, () => renderMembers(Object.values(ch.presenceState()).flat().map(p => p.name)))
     .subscribe(async status => {
-      if (status === 'SUBSCRIBED'){ setConn(true); await ch.track({ name: me.name }); loadRecent(); }
-      else if (['CHANNEL_ERROR','TIMED_OUT','CLOSED'].includes(status)) setConn(false);
+      if (mine !== ch) return;               // an old channel we already replaced
+      if (status === 'SUBSCRIBED'){ setConn(true); try { await ch.track({ name: me.name }); } catch {} loadRecent(); }
+      else if (['CHANNEL_ERROR','TIMED_OUT','CLOSED'].includes(status)){
+        setConn(false);
+        clearTimeout(retryTimer);
+        retryTimer = setTimeout(() => { if (!document.hidden && !connUp) reconnect(); }, 3000);
+      }
     });
 }
-function disconnect(){ if (ch && sb) sb.removeChannel(ch); ch = null; }
-function setConn(on){ $('dot').classList.toggle('on', on); $('conn').textContent = on ? 'Connected' : 'Reconnecting…'; }
+function disconnect(){ const old = ch; ch = null; connUp = false; if (old && sb) { try { sb.removeChannel(old); } catch {} } }
+function reconnect(){
+  if (!(me.name && me.family) || $('home').classList.contains('hidden') && $('settings').classList.contains('hidden')) return;
+  disconnect();
+  try { sb?.realtime?.disconnect(); } catch {}   // drop the dead socket so a fresh one opens
+  setConn(false);
+  connect();
+}
+function setConn(on){ connUp = on; $('dot').classList.toggle('on', on); $('conn').textContent = on ? 'Connected' : 'Reconnecting…'; }
 async function rpc(fn, args){
   const { data, error } = await sb.rpc(fn, args);
   if (error) throw error;
@@ -384,8 +411,16 @@ async function loadRecent(){
     if (missed && !openAlertId) incoming(missed);
   } catch (e) { console.warn(e); }
 }
-// Catch up whenever the app comes back to the screen
-document.addEventListener('visibilitychange', () => { if (!document.hidden && ch) loadRecent(); });
+// Coming back to the screen: always rebuild the connection if we were away more than a few seconds
+function onResume(){
+  if (!(me.name && me.family) || !sb) return;
+  ensureAudio(false);
+  if (!connUp || Date.now() - hiddenAt > 5000) reconnect(); else loadRecent();
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenAt = Date.now(); else onResume(); });
+addEventListener('pageshow', e => { if (e.persisted) onResume(); });
+addEventListener('online', () => reconnect());
+setInterval(() => { if (!document.hidden && sb && !connUp) reconnect(); }, 15000);
 
 function upsert(a){ const i = alerts.findIndex(x => x.id === a.id); i >= 0 ? alerts[i] = a : alerts.unshift(a); renderFeed(); }
 function onUpdate(a){ upsert(a); if (openAlertId === a.id) fillOverlay(a); if (a.status === 'resolved' && openAlertId === a.id) stopSiren(); syncMine(); }
@@ -526,10 +561,28 @@ function fillOverlay(a){
 $('ovAck').onclick = () => { stopSiren(); act(openAlertId, 'ack'); };
 $('ovSafe').onclick = () => act(openAlertId, 'ok');
 $('ovSilence').onclick = stopSiren;
+$('tapHint').onclick = () => { ensureAudio(); startSiren(); };
 $('ovClose').onclick = () => { stopSiren(); $('overlay').classList.add('hidden'); $('overlay').classList.remove('flash'); openAlertId = null; };
 
+function ensureAudio(create = true){
+  try {
+    if (!audioCtx && create) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx && audioCtx.state !== 'running') audioCtx.resume();
+  } catch {}
+}
+const alarmBlocked = () => !audioCtx || audioCtx.state !== 'running';
+function updateTapHint(){
+  const show = !$('overlay').classList.contains('hidden') && $('overlay').classList.contains('flash') && (alarmBlocked() || !siren);
+  $('tapHint').classList.toggle('hidden', !show);
+}
+// iPhone only allows sound after a tap: the first tap anywhere starts the alarm if an alert is showing.
+document.addEventListener('pointerdown', () => {
+  ensureAudio();
+  if (openAlertId && $('overlay').classList.contains('flash') && !siren) startSiren();
+  setTimeout(updateTapHint, 150);
+}, true);
 function startSiren(){
-  if (!audioCtx || siren) return;
+  if (!audioCtx || siren) { setTimeout(updateTapHint, 300); return; }
   try {
     audioCtx.resume();
     const o = audioCtx.createOscillator(), g = audioCtx.createGain(), lfo = audioCtx.createOscillator(), lg = audioCtx.createGain();
@@ -537,8 +590,9 @@ function startSiren(){
     lfo.connect(lg); lg.connect(o.frequency); o.connect(g); g.connect(audioCtx.destination);
     o.start(); lfo.start(); siren = { o, lfo };
   } catch {}
+  setTimeout(updateTapHint, 300);
 }
-function stopSiren(){ if (!siren) return; try { siren.o.stop(); siren.lfo.stop(); } catch {} siren = null; $('overlay').classList.remove('flash'); }
+function stopSiren(){ if (siren) { try { siren.o.stop(); siren.lfo.stop(); } catch {} siren = null; } $('overlay').classList.remove('flash'); updateTapHint(); }
 
 navigator.serviceWorker?.addEventListener('message', e => {
   if (e.data?.type === 'open'){ const a = alerts.find(x => x.id === e.data.id); if (a) openOverlay(a, a.status==='active'); }
