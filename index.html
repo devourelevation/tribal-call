@@ -224,7 +224,7 @@ button,a.btn{font:inherit;font-weight:700;border-radius:14px;min-height:50px;pad
       <p id="pushStatus" class="dim" style="margin-bottom:12px">Checking…</p>
       <button id="pushBtn" class="btn-red hidden" style="width:100%">Turn on background alerts</button>
     </div>
-    <p class="dim" style="text-align:center">Tribal Call version 1.9</p>
+    <p class="dim" style="text-align:center">Tribal Call version 2.0</p>
   </section>
 </main>
 
@@ -414,17 +414,23 @@ async function pushFamily(alertId, kind){
   if (info) info.textContent = 'Waking family phones…';
   try {
     const { data, error } = await sb.functions.invoke('send-push', { body: { family: me.family, alert_id: alertId, device: me.id, kind } });
-    if (error) throw error;
+    if (error) {
+      // Dig out the real reason so it can be fixed (status + message from the sender)
+      let why = error.name || 'error';
+      try { const r = error.context; if (r && typeof r.json === 'function') { const b = await r.clone().json().catch(() => null); why = `${r.status}${b?.error ? ': ' + b.error : ''}`; } else if (error.message) why = error.message; } catch {}
+      throw new Error(why);
+    }
     if (info) {
       const push = !data.total ? 'No family phones have notifications on.'
         : `Notified ${data.sent} of ${data.total} phone${data.total > 1 ? 's' : ''}.` + (data.sent < data.total ? ' Some could not be reached.' : '');
       const sms = !data.smsConfigured || !data.smsTotal ? ''
         : ` Texted ${data.sms} of ${data.smsTotal}.` + (data.sms < data.smsTotal && !data.alreadySent ? ' Some texts failed.' : '');
-      info.textContent = push + sms;
+      const errs = [data.pushError && 'push: ' + data.pushError, data.smsError && 'SMS: ' + data.smsError].filter(Boolean).join('; ');
+      info.textContent = push + sms + (errs ? ` (Problem: ${errs})` : '');
     }
   } catch (e) {
     console.warn('send-push', e);
-    if (info) info.textContent = 'Could not wake closed phones. Phones with the app open were still alerted. Call them too.';
+    if (info) info.textContent = `Could not wake closed phones (${e?.message || 'unknown error'}). Phones with the app open were still alerted. Call them too.`;
   }
 }
 
