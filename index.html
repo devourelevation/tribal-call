@@ -77,6 +77,11 @@ button,a.btn{font:inherit;font-weight:700;border-radius:14px;min-height:50px;pad
 .members{display:flex;flex-wrap:wrap;gap:8px}
 .chip{background:#2c221e;border:1px solid var(--line);border-radius:99px;padding:6px 12px;font-size:14px}
 .chip.me{border-color:var(--amber)}
+.fam{display:flex;flex-direction:column;gap:8px}
+.fam-row{display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.fam-row strong{font-weight:700}
+.st{font-size:12px;font-weight:700;padding:4px 10px;border-radius:99px;white-space:nowrap}
+.st.live{background:#2fb36d26;color:#6fe0a0}.st.push{background:#f5b04126;color:var(--amber)}.st.off{background:#e5262b33;color:#ff8a7a}
 .feed{display:flex;flex-direction:column;gap:10px}
 .item{display:grid!important;grid-template-columns:1fr auto;gap:4px 10px;align-items:center;text-align:left;font-weight:400!important;min-height:0!important;padding:14px 16px!important;width:100%}
 .tag{font-size:12px;font-weight:700;padding:3px 9px;border-radius:99px;white-space:nowrap}
@@ -171,8 +176,9 @@ button,a.btn{font:inherit;font-weight:700;border-radius:14px;min-height:50px;pad
     </div>
 
     <div>
-      <h2 style="margin-bottom:8px">Family online now</h2>
-      <div id="members" class="members"><span class="dim">Just you</span></div>
+      <h2 style="margin-bottom:4px">Your family</h2>
+      <p class="dim" style="margin-bottom:10px">Everyone marked <strong>Alerts on</strong> or <strong>App open</strong> gets your call, even with their phone locked.</p>
+      <div id="members" class="fam"><span class="dim">Loading…</span></div>
     </div>
 
     <div>
@@ -198,7 +204,7 @@ button,a.btn{font:inherit;font-weight:700;border-radius:14px;min-height:50px;pad
       <p id="pushStatus" class="dim" style="margin-bottom:12px">Checking…</p>
       <button id="pushBtn" class="btn-red hidden" style="width:100%">Turn on background alerts</button>
     </div>
-    <p class="dim" style="text-align:center">Tribal Call version 1.6</p>
+    <p class="dim" style="text-align:center">Tribal Call version 1.7</p>
   </section>
 </main>
 
@@ -329,7 +335,8 @@ async function subscribePush(){
     let sub = await reg.pushManager.getSubscription();
     if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(VAPID_PUBLIC_KEY) });
     const j = sub.toJSON();
-    await rpc('save_subscription', { p_family: me.family, p_device: me.id, p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth });
+    await rpc('save_subscription', { p_family: me.family, p_device: me.id, p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth, p_name: me.name });
+    loadMembers();
     pushOn = true;
   } catch (e) { console.warn('push subscribe failed', e); pushOn = false; }
   renderPush();
@@ -376,10 +383,10 @@ function connect(){
   const mine = ch = sb.channel('sos-' + me.family, { config: { broadcast: { self: false }, presence: { key: me.id } } });
   ch.on('broadcast', { event: 'alert' }, ({ payload }) => { upsert(payload); if (payload.device !== me.id) incoming(payload); })
     .on('broadcast', { event: 'update' }, ({ payload }) => onUpdate(payload))
-    .on('presence', { event: 'sync' }, () => renderMembers(Object.values(ch.presenceState()).flat().map(p => p.name)))
+    .on('presence', { event: 'sync' }, () => { liveDevices = new Map(Object.entries(ch.presenceState()).map(([dev, ps]) => [dev, ps[0]?.name])); renderMembers(); })
     .subscribe(async status => {
       if (mine !== ch) return;               // an old channel we already replaced
-      if (status === 'SUBSCRIBED'){ setConn(true); try { await ch.track({ name: me.name }); } catch {} loadRecent(); }
+      if (status === 'SUBSCRIBED'){ setConn(true); try { await ch.track({ name: me.name }); } catch {} loadRecent(); loadMembers(); }
       else if (['CHANNEL_ERROR','TIMED_OUT','CLOSED'].includes(status)){
         setConn(false);
         clearTimeout(retryTimer);
@@ -426,9 +433,27 @@ function upsert(a){ const i = alerts.findIndex(x => x.id === a.id); i >= 0 ? ale
 function onUpdate(a){ upsert(a); if (openAlertId === a.id) fillOverlay(a); if (a.status === 'resolved' && openAlertId === a.id) stopSiren(); syncMine(); }
 function broadcast(event, payload){ ch?.send({ type: 'broadcast', event, payload }); }
 
-function renderMembers(names){
-  const list = [...new Set(names)];
-  $('members').innerHTML = list.length ? list.map(n => `<span class="chip${n===me.name?' me':''}">${esc(n)}${n===me.name?' (you)':''}</span>`).join('') : '<span class="dim">Just you</span>';
+// Family list: who has the app open (live) + whose phone can be woken by push when closed
+let liveDevices = new Map(), pushMembers = [], membersLoaded = false;
+async function loadMembers(){
+  try { pushMembers = await rpc('family_members', { p_family: me.family }) || []; membersLoaded = true; }
+  catch (e) { console.warn('family_members', e); }   // database update not run yet: fall back to live only
+  renderMembers();
+}
+function renderMembers(){
+  const people = new Map();   // device -> {name, live, push}
+  for (const m of pushMembers) people.set(m.device, { name: m.name, live: false, push: true });
+  for (const [dev, name] of liveDevices) { const p = people.get(dev) || { name, push: false }; p.live = true; p.name = name || p.name; people.set(dev, p); }
+  if (!people.has(me.id)) people.set(me.id, { name: me.name, live: connUp, push: pushOn });
+  else { const p = people.get(me.id); p.push = p.push || pushOn; }
+  const rows = [...people.entries()].sort(([a],[b]) => (a === me.id ? -1 : b === me.id ? 1 : 0));
+  $('members').innerHTML = rows.map(([dev, p]) => {
+    const you = dev === me.id;
+    const st = p.push ? (p.live && !you ? ['live','App open'] : ['push','Alerts on'])
+             : p.live ? (membersLoaded ? ['off','Off when closed'] : ['live','App open'])
+             : ['off','Alerts off'];
+    return `<div class="fam-row"><strong>${esc(p.name || 'Family member')}${you ? ' (you)' : ''}</strong><span class="st ${st[0]}">${esc(st[1])}</span></div>`;
+  }).join('') + (rows.length < 2 ? '<p class="dim">No one else has joined yet. Share your family code from Settings.</p>' : '');
 }
 function ago(t){ const ms = typeof t === 'string' ? Date.parse(t) : t, s = Math.round((Date.now()-ms)/1000);
   return s<60?'just now':s<3600?Math.round(s/60)+' min ago':new Date(ms).toLocaleString('en-AU',{weekday:'short',hour:'numeric',minute:'2-digit'}); }
