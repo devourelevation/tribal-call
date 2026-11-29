@@ -204,7 +204,7 @@ button,a.btn{font:inherit;font-weight:700;border-radius:14px;min-height:50px;pad
       <p id="pushStatus" class="dim" style="margin-bottom:12px">Checking…</p>
       <button id="pushBtn" class="btn-red hidden" style="width:100%">Turn on background alerts</button>
     </div>
-    <p class="dim" style="text-align:center">Tribal Call version 1.7</p>
+    <p class="dim" style="text-align:center">Tribal Call version 1.8</p>
   </section>
 </main>
 
@@ -314,7 +314,8 @@ $('shareCode').onclick = async () => {
 $('leave').onclick = () => { disconnect(); me.name = ''; store.set('sos.name',''); show(); };
 
 // ---------- alerts permission ----------
-const alertsEnabled = () => !!audioCtx && (!('Notification' in window) || Notification.permission !== 'default');
+// Only nag until notifications are answered. Sound is unlocked by any tap (iPhone resets it every launch), so it's not checked here.
+const alertsEnabled = () => !('Notification' in window) || Notification.permission !== 'default';
 $('enableBtn').onclick = async () => { await enableAlerts(); $('enableBar').classList.toggle('hidden', alertsEnabled()); };
 async function enableAlerts(){
   try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); await audioCtx.resume(); } catch {}
